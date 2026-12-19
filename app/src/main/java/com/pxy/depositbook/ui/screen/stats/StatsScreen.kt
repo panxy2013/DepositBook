@@ -40,8 +40,8 @@ import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -523,8 +523,13 @@ fun StatsScreen(
                                 val enabled = pickerYear < today.year || m <= today.monthValue
                                 val existing = editMonths.firstOrNull { it.ym == ym }
                                 val isRecorded = ym in recordedMonths
-                                val bg = if (enabled) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+                                val recordedGreen = Color(0xFF1FA463)
+                                val recordedBg = Color(0xFFE3F7EC)
+                                val bg = when {
+                                    !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+                                    isRecorded -> recordedBg
+                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                }
                                 Column(
                                     Modifier
                                         .weight(1f)
@@ -550,9 +555,14 @@ fun StatsScreen(
                                     Text(
                                         I18n.s("${m}月", "${m}M"),
                                         fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                        fontWeight = if (isRecorded && enabled) FontWeight.Bold else FontWeight.Medium,
+                                        color = when {
+                                            !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                                            isRecorded -> Color(0xFF0F7A46)
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        },
                                     )
+                                    Spacer(Modifier.height(2.dp))
                                     when {
                                         !enabled -> Text(
                                             "—",
@@ -560,15 +570,16 @@ fun StatsScreen(
                                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
                                         )
                                         isRecorded -> Icon(
-                                            Icons.Outlined.CheckCircle,
+                                            Icons.Filled.CheckCircle,
                                             contentDescription = I18n.s("已记录", "Recorded"),
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(15.dp),
+                                            tint = recordedGreen,
+                                            modifier = Modifier.size(20.dp),
                                         )
                                         else -> Text(
-                                            I18n.s("新增", "New"),
-                                            fontSize = 9.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            "＋ " + I18n.s("新增", "New"),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color(0xFFD64545),
                                         )
                                     }
                                 }
