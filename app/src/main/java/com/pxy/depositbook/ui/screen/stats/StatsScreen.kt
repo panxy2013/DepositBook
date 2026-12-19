@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Edit
@@ -575,12 +576,23 @@ fun StatsScreen(
                                             tint = recordedGreen,
                                             modifier = Modifier.size(20.dp),
                                         )
-                                        else -> Text(
-                                            "＋ " + I18n.s("新增", "New"),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color(0xFFD64545),
-                                        )
+                                        else -> Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.AddCircle,
+                                                contentDescription = null,
+                                                tint = Color(0xFFD64545),
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                I18n.s("新增", "New"),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFD64545),
+                                            )
+                                        }
                                     }
                                 }
                             }
