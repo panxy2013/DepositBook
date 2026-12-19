@@ -69,6 +69,24 @@ data class PeriodPoint(
     val activeCount: Int,
 )
 
+/** 时间段（起止月份，yyyy-MM） */
+data class PeriodRange(
+    val startYm: String,
+    val endYm: String,
+)
+
+/** 某个时间段范围内的资产变化（期初 → 期末） */
+data class PeriodRangeStat(
+    val start: PeriodPoint,
+    val end: PeriodPoint,
+) {
+    val principalChange: Double get() = end.principal - start.principal
+    val expectedInterestChange: Double get() = end.expectedInterest - start.expectedInterest
+    val earnedInterestChange: Double get() = end.earnedInterest - start.earnedInterest
+    val label: String
+        get() = if (start.ym == end.ym) start.label else "${start.label} ~ ${end.label}"
+}
+
 object StatsCalculator {
 
     fun summarize(deposits: List<Deposit>, today: LocalDate = DateUtils.today()): SummaryStats {
@@ -239,6 +257,38 @@ object StatsCalculator {
         snapMonths.forEach { if (it.length == 7) yms.add(it) }
         return yms.sorted().map { periodPoint(deposits, history, it, today) }
             .filter { it.ym in snapMonths || it.principal > 0.0 || it.earnedInterest > 0.0 || it.expectedInterest > 0.0 }
+    }
+
+    /** 计算时间段范围内的期初/期末指标；起止月份必须存在于 periods 中 */
+    fun rangeStat(points: List<PeriodPoint>, range: PeriodRange): PeriodRangeStat? {
+        val ordered = points.sortedBy { it.ym }
+        val start = ordered.firstOrNull { it.ym == range.startYm } ?: return null
+        val end = ordered.lastOrNull { it.ym == range.endYm } ?: return null
+        return PeriodRangeStat(start, end)
+    }
+
+    /**
+     * 默认的两个对比时间段：
+     * 数据不少于 6 个月时，B=最近 3 个月，A=再往前 3 个月；
+     * 数据较少时按前后两半划分。
+     */
+    fun defaultPeriodRanges(points: List<PeriodPoint>): Pair<PeriodRange, PeriodRange>? {
+        val asc = points.sortedBy { it.ym }
+        if (asc.isEmpty()) return null
+        val n = asc.size
+        if (n == 1) {
+            val only = PeriodRange(asc[0].ym, asc[0].ym)
+            return only to only
+        }
+        if (n >= 6) {
+            val b = PeriodRange(asc[n - 3].ym, asc[n - 1].ym)
+            val a = PeriodRange(asc[n - 6].ym, asc[n - 4].ym)
+            return a to b
+        }
+        val split = (n + 1) / 2
+        val a = PeriodRange(asc[0].ym, asc[split - 1].ym)
+        val b = PeriodRange(asc[split.coerceAtMost(n - 1)].ym, asc[n - 1].ym)
+        return a to b
     }
 
     /**

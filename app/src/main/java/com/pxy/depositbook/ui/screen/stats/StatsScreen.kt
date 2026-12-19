@@ -30,6 +30,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.Card
@@ -75,11 +78,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pxy.depositbook.data.model.GroupStat
 import com.pxy.depositbook.data.model.PeriodPoint
+import com.pxy.depositbook.data.model.PeriodRange
+import com.pxy.depositbook.data.model.PeriodRangeStat
+import com.pxy.depositbook.data.model.StatsCalculator
 import com.pxy.depositbook.data.model.TrendPoint
 import com.pxy.depositbook.data.repo.DepositRepository
 import com.pxy.depositbook.di.AppViewModelFactory
 import com.pxy.depositbook.ui.theme.Accent
 import com.pxy.depositbook.ui.theme.ChartColors
+import com.pxy.depositbook.util.DateUtils
 import com.pxy.depositbook.util.FormatUtils
 import com.pxy.depositbook.viewmodel.StatsViewModel
 import kotlin.math.abs
@@ -100,10 +107,18 @@ fun StatsScreen(
     var editPoint by remember { mutableStateOf<TrendPoint?>(null) }
     var editText by remember { mutableStateOf("") }
     var editError by remember { mutableStateOf<String?>(null) }
-    // 两个时间段对比
-    var compareA by remember { mutableStateOf<String?>(null) }
-    var compareB by remember { mutableStateOf<String?>(null) }
+    var editAddMode by remember { mutableStateOf(false) }
+    var editNewMonth by remember { mutableStateOf(false) }
+    // 新增任意指定月份的本金记录
+    var monthPicker by remember { mutableStateOf(false) }
+    var pickerYear by remember { mutableStateOf(DateUtils.today().year) }
+    // 两个时间段对比（每个时间段为 开始月份 ~ 截止月份）
+    var compareA by remember { mutableStateOf<PeriodRange?>(null) }
+    var compareB by remember { mutableStateOf<PeriodRange?>(null) }
     var comparePick by remember { mutableStateOf<String?>(null) }
+    var rangeDraftStart by remember { mutableStateOf("") }
+    var rangeDraftEnd by remember { mutableStateOf("") }
+    var rangeDraftField by remember { mutableStateOf("start") }
 
     // 可选月份（趋势 + 历史快照），倒序
     val editMonths = remember(state.monthTrend, state.history) {
@@ -120,10 +135,17 @@ fun StatsScreen(
             )
         }
     }
-    val periodsDesc = state.periods.sortedByDescending { it.ym }
-    val compareBPoint = periodsDesc.firstOrNull { it.ym == compareB } ?: periodsDesc.firstOrNull()
-    val compareAPoint = periodsDesc.firstOrNull { it.ym == compareA }
-        ?: periodsDesc.getOrNull(1) ?: compareBPoint
+    // 实际有快照的历史月份（用于区分「已记录」和「新增」）
+    val recordedMonths = remember(state.history) {
+        state.history.filter { it.day.length >= 7 }.map { it.day.take(7) }.toSet()
+    }
+    val periodsAsc = state.periods.sortedBy { it.ym }
+    val periodsDesc = periodsAsc.asReversed()
+    val defaultRanges = remember(state.periods) { StatsCalculator.defaultPeriodRanges(state.periods) }
+    val rangeA = compareA ?: defaultRanges?.first
+    val rangeB = compareB ?: defaultRanges?.second
+    val statA = rangeA?.let { StatsCalculator.rangeStat(periodsAsc, it) }
+    val statB = rangeB?.let { StatsCalculator.rangeStat(periodsAsc, it) }
 
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
@@ -220,15 +242,40 @@ fun StatsScreen(
                 } else {
                     TrendChart(points, changeMode)
                     Spacer(Modifier.height(6.dp))
-                    TextButton(onClick = {
-                        editPoint = null
-                        editText = ""
-                        editError = null
-                        editDialog = true
-                    }) {
-                        Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(I18n.s("编辑历史本金（按月）", "Edit historical principal (monthly)"))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                editPoint = null
+                                editText = ""
+                                editError = null
+                                editAddMode = false
+                                editNewMonth = false
+                                editDialog = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(I18n.s("编辑历史本金", "Edit principal"), fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = {
+                                editPoint = null
+                                editError = null
+                                pickerYear = DateUtils.today().year
+                                monthPicker = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(I18n.s("新增历史本金", "Add principal"), fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -236,106 +283,56 @@ fun StatsScreen(
 
         item {
             SectionCard(I18n.s("两个时间段对比", "Compare Periods")) {
-                if (periodsDesc.isEmpty()) {
+                if (periodsAsc.isEmpty()) {
                     EmptyHint(I18n.s("暂无数据", "No data"))
                 } else {
-                    val a = compareAPoint
-                    val b = compareBPoint
+                    val a = statA
+                    val b = statB
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PeriodPicker(
                             tag = "A",
-                            point = a,
+                            stat = a,
                             modifier = Modifier.weight(1f),
-                            onClick = { comparePick = "A" },
+                            onClick = {
+                                val r = rangeA
+                                if (r != null) {
+                                    rangeDraftStart = r.startYm
+                                    rangeDraftEnd = r.endYm
+                                    rangeDraftField = "start"
+                                }
+                                comparePick = "A"
+                            },
                         )
                         PeriodPicker(
                             tag = "B",
-                            point = b,
+                            stat = b,
                             modifier = Modifier.weight(1f),
-                            onClick = { comparePick = "B" },
+                            onClick = {
+                                val r = rangeB
+                                if (r != null) {
+                                    rangeDraftStart = r.startYm
+                                    rangeDraftEnd = r.endYm
+                                    rangeDraftField = "start"
+                                }
+                                comparePick = "B"
+                            },
                         )
                     }
                     Spacer(Modifier.height(10.dp))
                     if (a != null && b != null) {
-                        CompareMetric(I18n.s("本金变化", "Principal change"), a.principal, b.principal)
+                        CompareMetric(I18n.s("本金变化（区间内 A → B）", "Principal change (A → B)"), a.principalChange, b.principalChange)
                         Spacer(Modifier.height(8.dp))
-                        CompareMetric(I18n.s("预期收益变化", "Expected return change"), a.expectedInterest, b.expectedInterest)
+                        CompareMetric(I18n.s("预期收益变化（区间内 A → B）", "Expected return change (A → B)"), a.expectedInterestChange, b.expectedInterestChange)
                         Spacer(Modifier.height(8.dp))
-                        CompareMetric(I18n.s("累计已获利息变化", "Earned interest change"), a.earnedInterest, b.earnedInterest)
+                        CompareMetric(I18n.s("累计已获利息变化（区间内 A → B）", "Earned interest change (A → B)"), a.earnedInterestChange, b.earnedInterestChange)
                         Spacer(Modifier.height(6.dp))
                         Text(
                             I18n.s(
-                                "预期收益：定期存单按到期总利息，活期按一年年化估算；本金优先取当月快照。",
-                                "Expected return: term deposits use interest at maturity; demand uses 1-year estimate. Principal comes from the month snapshot when available.",
+                                "每个时间段按「开始月份 → 截止月份」计算区间内变化；预期收益：定期按到期总利息，活期按一年年化估算，本金优先取当月快照。",
+                                "Each period shows the change from its start month to end month; expected return: term deposits use interest at maturity, demand uses a 1-year estimate. Principal comes from the month snapshot when available.",
                             ),
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            SectionCard(I18n.s("历史资产记录（每日快照）", "Asset History (daily snapshots)")) {
-                if (state.history.isEmpty()) {
-                    EmptyHint(I18n.s("暂无记录，每天会自动记录一次", "No records yet; one snapshot is recorded daily"))
-                } else {
-                    // 按月归并：每月取最后一天的快照，倒序展示（全部历史月份）
-                    val monthly = state.history
-                        .groupBy { it.day.take(7) }
-                        .map { (_, list) -> list.maxBy { it.day } }
-                        .sortedByDescending { it.day }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        monthly.forEach { s ->
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    I18n.s("${s.day.take(4)}年${s.day.take(7).takeLast(2)}月", "${s.day.take(7)}"),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.width(78.dp),
-                                )
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        I18n.s("本金 ${FormatUtils.moneyPlain(s.totalPrincipal)} · 本息 ${FormatUtils.moneyPlain(s.totalValue)}", "Principal ${FormatUtils.moneyPlain(s.totalPrincipal)} · P+I ${FormatUtils.moneyPlain(s.totalValue)}"),
-                                        fontSize = 12.sp,
-                                    )
-                                    Text(
-                                        I18n.s("已获利息 +${FormatUtils.moneyPlain(s.totalInterest)} · 在存 ${s.activeCount} 笔", "Interest +${FormatUtils.moneyPlain(s.totalInterest)} · ${s.activeCount} active") +
-                                                if (s.manual) I18n.s(" · 手工修改", " · Edited") else "",
-                                        fontSize = 10.sp,
-                                        color = if (s.manual) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                TextButton(
-                                    onClick = {
-                                        val ym = s.day.take(7)
-                                        editPoint = TrendPoint(
-                                            monthLabel = I18n.s("${s.day.take(4)}年${s.day.take(7).takeLast(2)}月", ym),
-                                            principal = s.totalPrincipal,
-                                            interest = s.totalInterest,
-                                            ym = ym,
-                                        )
-                                        editText = amountEditText(s.totalPrincipal)
-                                        editError = null
-                                        editDialog = true
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                ) {
-                                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(I18n.s("编辑", "Edit"), fontSize = 12.sp)
-                                }
-                            }
-                        }
-                        Text(
-                            I18n.s("快照为历史数据，之后删除/结清存单不会改变已有记录；清空所有数据才会删除", "Snapshots are immutable history: deleting or settling deposits won't change them; only Clear All Data removes them"),
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp),
                         )
                     }
                 }
@@ -399,16 +396,54 @@ fun StatsScreen(
     if (editDialog && editPoint == null) {
         AlertDialog(
             onDismissRequest = { editDialog = false },
-            title = { Text(I18n.s("选择要修改本金的月份", "Select month to edit principal")) },
+            title = { Text(I18n.s("编辑或新增历史本金", "Edit or add historical principal")) },
             text = {
-                if (editMonths.isEmpty()) {
-                    Text(I18n.s("暂无可编辑的月份", "No editable months yet"), fontSize = 13.sp)
-                } else {
-                    Column(
-                        modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                Column(
+                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                pickerYear = DateUtils.today().year
+                                editDialog = false
+                                monthPicker = true
+                            }
+                            .padding(vertical = 10.dp, horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        editMonths.forEach { p ->
+                        Icon(
+                            Icons.Outlined.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                I18n.s("新增指定月份本金", "Add principal for a month"),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                I18n.s("可选择任意历史月份并录入本金", "Pick any past month and enter principal"),
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (editMonths.isEmpty()) {
+                        Text(
+                            I18n.s("暂无已记录的月份，可点上方新增指定月份", "No recorded months yet; use Add above"),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 6.dp),
+                        )
+                    }
+                    editMonths.forEach { p ->
                             Row(
                                 Modifier
                                     .fillMaxWidth()
@@ -417,6 +452,8 @@ fun StatsScreen(
                                         editPoint = p
                                         editText = amountEditText(p.principal)
                                         editError = null
+                                        editAddMode = false
+                                        editNewMonth = false
                                     }
                                     .padding(vertical = 9.dp, horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -437,7 +474,6 @@ fun StatsScreen(
                                 )
                             }
                         }
-                    }
                 }
             },
             confirmButton = {
@@ -448,34 +484,184 @@ fun StatsScreen(
         )
     }
 
-    // 手工修改指定月份本金：② 输入新金额
+    // 手工新增指定月份本金：选择任意历史年份 + 月份
+    if (monthPicker) {
+        val today = DateUtils.today()
+        AlertDialog(
+            onDismissRequest = { monthPicker = false },
+            title = { Text(I18n.s("新增指定月份本金", "Add principal for a month")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // 年份切换
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = { if (pickerYear > 1970) pickerYear-- }) {
+                            Text("‹ ${pickerYear - 1}")
+                        }
+                        Text(
+                            I18n.s("${pickerYear}年", "${pickerYear}"),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        TextButton(onClick = { if (pickerYear < today.year) pickerYear++ }) {
+                            Text("${pickerYear + 1} ›")
+                        }
+                    }
+                    // 12 个月网格：未来月份不可选
+                    for (row in 0 until 3) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            for (col in 0 until 4) {
+                                val m = row * 4 + col + 1
+                                val ym = "%04d-%02d".format(pickerYear, m)
+                                val enabled = pickerYear < today.year || m <= today.monthValue
+                                val existing = editMonths.firstOrNull { it.ym == ym }
+                                val isRecorded = ym in recordedMonths
+                                val bg = if (enabled) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(bg)
+                                        .clickable(enabled = enabled) {
+                                            editPoint = TrendPoint(
+                                                monthLabel = I18n.s("${pickerYear}年${m}月", ym),
+                                                principal = existing?.principal ?: 0.0,
+                                                interest = existing?.interest ?: 0.0,
+                                                ym = ym,
+                                            )
+                                            editText = if (existing != null) amountEditText(existing.principal) else ""
+                                            editError = null
+                                            editAddMode = false
+                                            editNewMonth = !isRecorded
+                                            monthPicker = false
+                                            editDialog = true
+                                        }
+                                        .padding(vertical = 9.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        I18n.s("${m}月", "${m}M"),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                    )
+                                    Text(
+                                        when {
+                                            !enabled -> "—"
+                                            isRecorded -> I18n.s("已记录", "Recorded")
+                                            else -> I18n.s("新增", "New")
+                                        },
+                                        fontSize = 9.sp,
+                                        color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        I18n.s("选择月份后可录入本金；已记录的月份会覆盖该月本金。", "Pick a month then enter principal; recorded months will be updated."),
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { monthPicker = false }) {
+                    Text(I18n.s("取消", "Cancel"))
+                }
+            },
+        )
+    }
+
+    // 手工修改/新增指定月份本金：② 输入金额（支持设为或追加）
     val editing = editPoint
     if (editDialog && editing != null) {
         AlertDialog(
             onDismissRequest = { editPoint = null; editError = null },
-            title = { Text(I18n.s("修改 ${editing.monthLabel} 本金", "Edit ${editing.monthLabel} principal")) },
+            title = {
+                Text(
+                    when {
+                        editAddMode -> I18n.s("追加 ${editing.monthLabel} 本金", "Add to ${editing.monthLabel} principal")
+                        editNewMonth -> I18n.s("新增 ${editing.monthLabel} 本金", "Add ${editing.monthLabel} principal")
+                        else -> I18n.s("修改 ${editing.monthLabel} 本金", "Edit ${editing.monthLabel} principal")
+                    }
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        I18n.s(
+                        if (editNewMonth) {
+                            if (editing.principal > 0.0) I18n.s(
+                                "该月暂无手工记录，当前按存单推算本金 ${FormatUtils.moneyPlain(editing.principal)} 元；保存后将新增该月记录",
+                                "No manual record for this month; estimated principal ${FormatUtils.moneyPlain(editing.principal)} CNY. Saving will add a record.",
+                            ) else I18n.s(
+                                "该月暂无本金记录，保存后将新增该月记录",
+                                "No record for this month yet; saving will add one",
+                            )
+                        } else I18n.s(
                             "该月当前记录本金：${FormatUtils.moneyPlain(editing.principal)} 元",
                             "Recorded principal for this month: ${FormatUtils.moneyPlain(editing.principal)} CNY",
                         ),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    // 设为指定金额 / 在现有本金上追加
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !editAddMode,
+                            onClick = {
+                                if (editAddMode) {
+                                    editAddMode = false
+                                    editText = if (editNewMonth) "" else amountEditText(editing.principal)
+                                    editError = null
+                                }
+                            },
+                            label = { Text(I18n.s("设为", "Set to")) },
+                        )
+                        FilterChip(
+                            selected = editAddMode,
+                            onClick = {
+                                if (!editAddMode) {
+                                    editAddMode = true
+                                    editText = ""
+                                    editError = null
+                                }
+                            },
+                            label = { Text(I18n.s("追加本金", "Add amount")) },
+                        )
+                    }
                     OutlinedTextField(
                         value = editText,
                         onValueChange = { v ->
                             editText = v.filter { c -> c.isDigit() || c == '.' }
                             editError = null
                         },
-                        label = { Text(I18n.s("新本金金额（元）", "New principal (CNY)")) },
+                        label = {
+                            Text(
+                                if (editAddMode) I18n.s("追加金额（元）", "Amount to add (CNY)")
+                                else I18n.s("新本金金额（元）", "New principal (CNY)")
+                            )
+                        },
                         singleLine = true,
                         isError = editError != null,
                         supportingText = {
+                            val delta = editText.trim().toDoubleOrNull()
                             Text(
-                                editError ?: I18n.s("仅用于该月记录，不影响存单本金", "Only updates this month's record, not deposit principal"),
+                                editError ?: if (editAddMode) {
+                                    I18n.s(
+                                        "新本金 = 当前 ${FormatUtils.moneyPlain(editing.principal)}" +
+                                            if (delta != null && delta >= 0.0) " + 追加 ${FormatUtils.moneyPlain(delta)} = ${FormatUtils.moneyPlain(editing.principal + delta)}" else " + 追加金额",
+                                        "New principal = current ${FormatUtils.moneyPlain(editing.principal)}" +
+                                            if (delta != null && delta >= 0.0) " + added ${FormatUtils.moneyPlain(delta)} = ${FormatUtils.moneyPlain(editing.principal + delta)}" else " + added amount",
+                                    )
+                                } else I18n.s("仅用于该月记录，不影响存单本金", "Only updates this month's record, not deposit principal"),
                                 fontSize = 10.sp,
                             )
                         },
@@ -488,16 +674,23 @@ fun StatsScreen(
                 TextButton(onClick = {
                     val v = editText.trim().toDoubleOrNull()
                     if (v == null || v < 0.0 || v.isNaN() || v.isInfinite()) {
-                        editError = I18n.s("请输入有效的本金金额（≥ 0）", "Enter a valid principal (≥ 0)")
+                        editError = I18n.s("请输入有效的金额（≥ 0）", "Enter a valid amount (≥ 0)")
                     } else {
-                        scope.launch {
-                            val ok = repository.setMonthPrincipal(editing.ym, v)
-                            if (ok) {
-                                editDialog = false
-                                editPoint = null
-                                editError = null
-                            } else {
-                                editError = I18n.s("保存失败，请重试", "Save failed, please retry")
+                        val target = if (editAddMode) editing.principal + v else v
+                        if (target.isNaN() || target.isInfinite()) {
+                            editError = I18n.s("金额过大，请检查输入", "Amount is too large")
+                        } else {
+                            scope.launch {
+                                val ok = repository.setMonthPrincipal(editing.ym, target)
+                                if (ok) {
+                                    editDialog = false
+                                    editPoint = null
+                                    editError = null
+                                    editAddMode = false
+                                    editNewMonth = false
+                                } else {
+                                    editError = I18n.s("保存失败，请重试", "Save failed, please retry")
+                                }
                             }
                         }
                     }
@@ -513,56 +706,99 @@ fun StatsScreen(
         )
     }
 
-    // 对比时间段选择
+    // 对比时间段选择：每个时间段选择「开始月份 ~ 截止月份」
     val pickTarget = comparePick
     if (pickTarget != null) {
+        val labelOf = { ym: String -> periodsAsc.firstOrNull { it.ym == ym }?.label ?: ym }
         AlertDialog(
             onDismissRequest = { comparePick = null },
             title = {
                 Text(
-                    if (pickTarget == "A") I18n.s("选择对比时间段 A", "Select period A")
-                    else I18n.s("选择对比时间段 B", "Select period B")
+                    if (pickTarget == "A") I18n.s("选择时间段 A（开始~截止）", "Select period A (start–end)")
+                    else I18n.s("选择时间段 B（开始~截止）", "Select period B (start–end)")
                 )
             },
             text = {
-                if (periodsDesc.isEmpty()) {
+                if (periodsAsc.isEmpty()) {
                     Text(I18n.s("暂无数据", "No data"), fontSize = 13.sp)
                 } else {
-                    Column(
-                        modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        periodsDesc.forEach { p ->
-                            val selected = if (pickTarget == "A") p.ym == compareAPoint?.ym else p.ym == compareBPoint?.ym
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        if (pickTarget == "A") compareA = p.ym else compareB = p.ym
-                                        comparePick = null
-                                    }
-                                    .padding(vertical = 9.dp, horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        p.label,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        I18n.s(
-                                            "本金 ${FormatUtils.moneyPlain(p.principal)} · 预期收益 ${FormatUtils.moneyPlain(p.expectedInterest)}",
-                                            "Principal ${FormatUtils.moneyPlain(p.principal)} · Expected ${FormatUtils.moneyPlain(p.expectedInterest)}",
-                                        ),
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RangeEndpointChip(
+                                title = I18n.s("开始月份", "Start month"),
+                                valueLabel = if (rangeDraftStart.isNotEmpty()) labelOf(rangeDraftStart) else "-",
+                                selected = rangeDraftField == "start",
+                                modifier = Modifier.weight(1f),
+                                onClick = { rangeDraftField = "start" },
+                            )
+                            RangeEndpointChip(
+                                title = I18n.s("截止月份", "End month"),
+                                valueLabel = if (rangeDraftEnd.isNotEmpty()) labelOf(rangeDraftEnd) else "-",
+                                selected = rangeDraftField == "end",
+                                modifier = Modifier.weight(1f),
+                                onClick = { rangeDraftField = "end" },
+                            )
+                        }
+                        Text(
+                            if (rangeDraftField == "start") I18n.s("当前选择：开始月份（点下方月份）", "Choosing: start month (tap a month below)")
+                            else I18n.s("当前选择：截止月份（点下方月份）", "Choosing: end month (tap a month below)"),
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(
+                            modifier = Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            periodsDesc.forEach { p ->
+                                val isStart = p.ym == rangeDraftStart
+                                val isEnd = p.ym == rangeDraftEnd
+                                val inRange = rangeDraftStart.isNotEmpty() && rangeDraftEnd.isNotEmpty() &&
+                                    p.ym >= rangeDraftStart && p.ym <= rangeDraftEnd
+                                val bg = when {
+                                    isStart || isEnd -> MaterialTheme.colorScheme.primaryContainer
+                                    inRange -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                    else -> Color.Transparent
                                 }
-                                if (selected) {
-                                    Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                val fg = if (isStart || isEnd) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(bg)
+                                        .clickable {
+                                            if (rangeDraftField == "start") {
+                                                rangeDraftStart = p.ym
+                                                if (rangeDraftEnd.isEmpty() || p.ym > rangeDraftEnd) rangeDraftEnd = p.ym
+                                            } else {
+                                                rangeDraftEnd = p.ym
+                                                if (rangeDraftStart.isEmpty() || p.ym < rangeDraftStart) rangeDraftStart = p.ym
+                                            }
+                                        }
+                                        .padding(vertical = 8.dp, horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            p.label,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isStart || isEnd) FontWeight.Bold else FontWeight.Medium,
+                                            color = fg,
+                                        )
+                                        Text(
+                                            I18n.s(
+                                                "本金 ${FormatUtils.moneyPlain(p.principal)} · 预期收益 ${FormatUtils.moneyPlain(p.expectedInterest)}",
+                                                "Principal ${FormatUtils.moneyPlain(p.principal)} · Expected ${FormatUtils.moneyPlain(p.expectedInterest)}",
+                                            ),
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    when {
+                                        isStart && isEnd -> Text(I18n.s("开始·截止", "Start·End"), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        isStart -> Text(I18n.s("开始", "Start"), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        isEnd -> Text(I18n.s("截止", "End"), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        inRange -> Text(I18n.s("区间内", "In range"), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
                         }
@@ -570,8 +806,22 @@ fun StatsScreen(
                 }
             },
             confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (rangeDraftStart.isNotEmpty() && rangeDraftEnd.isNotEmpty()) {
+                            val range = PeriodRange(rangeDraftStart, rangeDraftEnd)
+                            if (pickTarget == "A") compareA = range else compareB = range
+                        }
+                        comparePick = null
+                    },
+                    enabled = rangeDraftStart.isNotEmpty() && rangeDraftEnd.isNotEmpty(),
+                ) {
+                    Text(I18n.s("确定", "Apply"))
+                }
+            },
+            dismissButton = {
                 TextButton(onClick = { comparePick = null }) {
-                    Text(I18n.s("关闭", "Close"))
+                    Text(I18n.s("取消", "Cancel"))
                 }
             },
         )
@@ -587,7 +837,7 @@ private fun amountEditText(v: Double): String {
 }
 
 @Composable
-private fun PeriodPicker(tag: String, point: PeriodPoint?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun PeriodPicker(tag: String, stat: PeriodRangeStat?, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
         modifier
             .clip(RoundedCornerShape(12.dp))
@@ -601,14 +851,54 @@ private fun PeriodPicker(tag: String, point: PeriodPoint?, modifier: Modifier = 
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(2.dp))
-        Text(point?.label ?: "-", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(2.dp))
+        Text(stat?.label ?: "-", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        if (stat != null) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                I18n.s(
+                    "本金 ${FormatUtils.moneyPlain(stat.start.principal)} → ${FormatUtils.moneyPlain(stat.end.principal)}",
+                    "Principal ${FormatUtils.moneyPlain(stat.start.principal)} → ${FormatUtils.moneyPlain(stat.end.principal)}",
+                ),
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                I18n.s(
+                    "预期收益 ${FormatUtils.moneyPlain(stat.start.expectedInterest)} → ${FormatUtils.moneyPlain(stat.end.expectedInterest)}",
+                    "Expected ${FormatUtils.moneyPlain(stat.start.expectedInterest)} → ${FormatUtils.moneyPlain(stat.end.expectedInterest)}",
+                ),
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RangeEndpointChip(
+    title: String,
+    valueLabel: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer
+    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    Column(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+    ) {
         Text(
-            if (point != null) I18n.s("本金 ${FormatUtils.moneyPlain(point.principal)}", "Principal ${FormatUtils.moneyPlain(point.principal)}") else "",
+            title,
             fontSize = 10.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.height(2.dp))
+        Text(valueLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1)
     }
 }
 
@@ -618,6 +908,11 @@ private fun CompareMetric(label: String, a: Double, b: Double) {
     val accent = com.pxy.depositbook.ui.theme.Accent
     val neg = MaterialTheme.colorScheme.error
     val variant = MaterialTheme.colorScheme.onSurfaceVariant
+    fun signed(v: Double): String = when {
+        kotlin.math.abs(v) < 0.005 -> "0"
+        v > 0 -> "+" + FormatUtils.moneyPlain(v)
+        else -> "-" + FormatUtils.moneyPlain(-v)
+    }
     val deltaText = when {
         kotlin.math.abs(diff) < 0.005 -> I18n.s("无变化", "No change")
         diff > 0 -> "+" + FormatUtils.moneyPlain(diff)
@@ -632,7 +927,7 @@ private fun CompareMetric(label: String, a: Double, b: Double) {
         Spacer(Modifier.height(2.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                FormatUtils.moneyPlain(a) + " → " + FormatUtils.moneyPlain(b),
+                signed(a) + " → " + signed(b),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
