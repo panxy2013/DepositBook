@@ -209,6 +209,47 @@ object StatsCalculator {
         return if (I18n.isZh) "${y}年${m}月" else ym
     }
 
+    /**
+     * 某月本金口径：
+     * - 该月有月末快照（含手工修改）→ 直接取快照本金；
+     * - 无快照 → 沿用上一记录的本金，仅在该月有新增存入时累加上新增本金；
+     *   没有资金变化的月份不再因到期/推算口径变化导致本金回落。
+     */
+    private fun carriedPrincipalAt(
+        active: List<Deposit>,
+        history: List<AssetSnapshot>,
+        targetYm: String,
+        today: LocalDate,
+    ): Double {
+        fun parseYm(ym: String): java.time.YearMonth? = runCatching {
+            val parts = ym.split("-")
+            java.time.YearMonth.of(parts[0].toInt(), parts[1].toInt())
+        }.getOrNull()
+
+        val target = parseYm(targetYm) ?: return 0.0
+        val snapshots = history.groupBy { it.day.take(7) }
+            .mapValues { (_, list) -> list.maxBy { it.day } }
+        val starts = active
+            .groupBy { java.time.YearMonth.from(DateUtils.toDate(it.startDate)) }
+            .mapValues { (_, list) -> list.sumOf { it.principal } }
+        val earliestHistory = history.mapNotNull { parseYm(it.day.take(7)) }.minOrNull()
+        val earliestStart = active.map { java.time.YearMonth.from(DateUtils.toDate(it.startDate)) }.minOrNull()
+        val earliest = listOfNotNull(earliestHistory, earliestStart).minOrNull() ?: target
+        if (target.isBefore(earliest)) {
+            val anchor = if (target.year == today.year && target.monthValue == today.monthValue) today else target.atEndOfMonth()
+            return deriveAt(active, anchor).first
+        }
+        var carried = 0.0
+        var cursor = earliest
+        while (!cursor.isAfter(target)) {
+            val snap = snapshots["%04d-%02d".format(cursor.year, cursor.monthValue)]
+            if (snap != null) carried = snap.totalPrincipal
+            else carried += starts[cursor] ?: 0.0
+            cursor = cursor.plusMonths(1)
+        }
+        return carried
+    }
+
     /** 计算指定月份（yyyy-MM）的本金、已获利息、预期收益（优先月末快照，否则按存单推算） */
     fun periodPoint(
         deposits: List<Deposit>,
@@ -225,6 +266,7 @@ object StatsCalculator {
         val active = deposits.filter { it.isActive }
         val held = active.filter { activeAt(it, anchor) }
         val derived = deriveAt(active, anchor)
+        val carriedPrincipal = carriedPrincipalAt(active, history, ym, today)
         val expected = held.sumOf { d ->
             if (InterestCalculator.isDemand(d)) InterestCalculator.expectedAnnualInterest(d)
             else InterestCalculator.interestAtMaturity(d)
@@ -232,7 +274,7 @@ object StatsCalculator {
         return PeriodPoint(
             ym = ym,
             label = periodLabel(ym),
-            principal = snap?.totalPrincipal ?: derived.first,
+            principal = snap?.totalPrincipal ?: carriedPrincipal,
             earnedInterest = snap?.totalInterest ?: derived.second,
             expectedInterest = expected,
             activeCount = snap?.activeCount ?: held.size,
@@ -318,17 +360,24 @@ object StatsCalculator {
             ?: java.time.YearMonth.from(today)
         val current = java.time.YearMonth.from(today)
 
+        val startsByMonth = active
+            .groupBy { java.time.YearMonth.from(DateUtils.toDate(it.startDate)) }
+            .mapValues { (_, list) -> list.sumOf { it.principal } }
+
         data class Pt(val date: LocalDate, val principal: Double, val interest: Double)
         val points = mutableListOf<Pt>()
+        var carriedPrincipal = 0.0
         var cursor = earliest
         while (!cursor.isAfter(current)) {
             val snap = snapshots["%04d-%02d".format(cursor.year, cursor.monthValue)]
             val (p, interest) = if (snap != null) {
+                carriedPrincipal = snap.totalPrincipal
                 snap.totalPrincipal to snap.totalInterest
             } else {
-                // 无快照：以该月月末为锚点推算（当前月用今天）
+                // 无快照：没有资金变化的月份沿用上一记录本金，有新增存入则累加
+                carriedPrincipal += startsByMonth[cursor] ?: 0.0
                 val anchor = if (cursor == current) today else cursor.atEndOfMonth()
-                deriveAt(active, anchor)
+                carriedPrincipal to deriveAt(active, anchor).second
             }
             points += Pt(cursor.atDay(1), p, interest)
             cursor = cursor.plusMonths(1)
@@ -353,15 +402,22 @@ object StatsCalculator {
         val earliestStartYear = active.map { DateUtils.toDate(it.startDate).year }.minOrNull()
         val startYear = listOfNotNull(earliestHistoryYear, earliestStartYear).minOrNull() ?: today.year
 
+        val startsByYear = active
+            .groupBy { DateUtils.toDate(it.startDate).year }
+            .mapValues { (_, list) -> list.sumOf { it.principal } }
+
         data class Pt(val date: LocalDate, val principal: Double, val interest: Double)
         val points = mutableListOf<Pt>()
+        var carriedPrincipal = 0.0
         for (year in startYear..today.year) {
             val snap = snapshots[year.toString()]
             val (p, interest) = if (snap != null) {
+                carriedPrincipal = snap.totalPrincipal
                 snap.totalPrincipal to snap.totalInterest
             } else {
+                carriedPrincipal += startsByYear[year] ?: 0.0
                 val anchor = if (year == today.year) today else LocalDate.of(year, 12, 31)
-                deriveAt(active, anchor)
+                carriedPrincipal to deriveAt(active, anchor).second
             }
             points += Pt(LocalDate.of(year, 1, 1), p, interest)
         }

@@ -1063,8 +1063,14 @@ private fun TrendChart(points: List<TrendPoint>, changeMode: Boolean) {
     } else emptyList()
     val values = if (changeMode) deltas else points.map { it.total }
 
-    fun valueText(v: Double): String =
-        if (changeMode && v > 0) "+" + FormatUtils.moneyPlain(v) else FormatUtils.moneyPlain(v)
+    // 本金趋势累计值全部达到 1 万以上时，改用「万」为单位显示（不足 1 万忽略，不改变真实金额）
+    val useWan = !changeMode && values.isNotEmpty() && values.all { it >= 10_000.0 }
+    fun wanLabel(v: Double): String = "${(v / 10_000.0).toLong()}万"
+
+    fun valueText(v: Double): String {
+        if (useWan) return wanLabel(v)
+        return if (changeMode && v > 0) "+" + FormatUtils.moneyPlain(v) else FormatUtils.moneyPlain(v)
+    }
 
     // 纵轴自适应范围（左侧固定刻度与右侧滚动绘图区共用）
     val lo: Double
@@ -1079,7 +1085,8 @@ private fun TrendChart(points: List<TrendPoint>, changeMode: Boolean) {
         val vMin = values.min()
         val vMax = values.max()
         val span = (vMax - vMin).coerceAtLeast(abs(vMax) * 0.04).coerceAtLeast(1.0)
-        lo = vMin - span * 0.2
+        // 万单位下本金均为正数，纵轴下限不低于 0，避免出现负的“万”刻度
+        lo = if (useWan) (vMin - span * 0.2).coerceAtLeast(0.0) else vMin - span * 0.2
         hi = vMax + span * 0.2
     }
     val axisLabels = listOf(lo, (lo + hi) / 2, hi)
@@ -1118,7 +1125,7 @@ private fun TrendChart(points: List<TrendPoint>, changeMode: Boolean) {
                         color = subtleColor.copy(alpha = 0.9f).toArgb()
                     }
                     axisLabels.forEach { v ->
-                        val t = FormatUtils.moneyPlain(kotlin.math.round(v).toDouble())
+                        val t = if (useWan) wanLabel(v) else FormatUtils.moneyPlain(kotlin.math.round(v).toDouble())
                         val baseline = yOf(v) + axisPaint.textSize * 0.35f
                         drawIntoCanvas { it.nativeCanvas.drawText(t, size.width - 4.dp.toPx(), baseline, axisPaint) }
                     }
@@ -1318,7 +1325,17 @@ private fun TrendChart(points: List<TrendPoint>, changeMode: Boolean) {
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            I18n.s("共 ${points.size} 期 · 默认显示最新，左右滑动或拖动滚动条查看全部历史", "${points.size} periods · newest shown first; swipe or drag the scrollbar to view all history"),
+            if (useWan) {
+                I18n.s(
+                    "共 ${points.size} 期 · 金额单位：万（不足 1 万忽略）· 默认显示最新，左右滑动或拖动滚动条查看全部历史",
+                    "${points.size} periods · Unit: 10k (amounts below 10k ignored) · newest shown first; swipe or drag the scrollbar to view all history",
+                )
+            } else {
+                I18n.s(
+                    "共 ${points.size} 期 · 默认显示最新，左右滑动或拖动滚动条查看全部历史",
+                    "${points.size} periods · newest shown first; swipe or drag the scrollbar to view all history",
+                )
+            },
             fontSize = 10.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
