@@ -44,6 +44,8 @@ class ReminderWorker(
             profiles.forEach { p ->
                 val dep = all.filter { it.profileId == p.id }
                 if (dep.isEmpty()) return@forEach
+                // 当天快照被用户手工改过 → 自动记录不得覆盖
+                if (db.assetSnapshotDao().getByDay(p.id, today.toString())?.manual == true) return@forEach
                 val summary = com.pxy.depositbook.data.model.StatsCalculator.summarize(dep)
                 db.assetSnapshotDao().upsert(
                     com.pxy.depositbook.data.entity.AssetSnapshot(

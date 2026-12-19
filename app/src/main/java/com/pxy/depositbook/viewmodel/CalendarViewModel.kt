@@ -121,7 +121,9 @@ class CalendarViewModel(private val repo: DepositRepository) : ViewModel() {
         val ym = YearMonth.from(anchor)
         val days = ym.lengthOfMonth()
         val startCounts = deposits.groupBy { DateUtils.toDate(it.startDate) }.mapValues { it.value.size }
-        val endCounts = deposits.groupBy { DateUtils.toDate(it.endDate) }.mapValues { it.value.size }
+        // 活期永不到期，不产生到期事件
+        val endCounts = deposits.filter { !com.pxy.depositbook.util.InterestCalculator.isDemand(it) }
+            .groupBy { DateUtils.toDate(it.endDate) }.mapValues { it.value.size }
 
         val cells = (1..days).map { d ->
             val date = ym.atDay(d)
@@ -135,10 +137,10 @@ class CalendarViewModel(private val repo: DepositRepository) : ViewModel() {
         }
 
         val items = if (selected != null) {
-            deposits.filter { DateUtils.toDate(it.startDate) == selected || DateUtils.toDate(it.endDate) == selected }
+            deposits.filter { DateUtils.toDate(it.startDate) == selected || (!com.pxy.depositbook.util.InterestCalculator.isDemand(it) && DateUtils.toDate(it.endDate) == selected) }
                 .map { d ->
                     val isStart = DateUtils.toDate(d.startDate) == selected
-                    val isEnd = DateUtils.toDate(d.endDate) == selected
+                    val isEnd = !com.pxy.depositbook.util.InterestCalculator.isDemand(d) && DateUtils.toDate(d.endDate) == selected
                     if (isStart && !isEnd) CalendarItem(d, ItemType.START)
                     else if (isEnd && !isStart) CalendarItem(d, ItemType.END)
                     else if (isStart && isEnd) CalendarItem(d, ItemType.START)
@@ -168,7 +170,8 @@ class CalendarViewModel(private val repo: DepositRepository) : ViewModel() {
         val start = year - 11
         val end = year
         val startCounts = deposits.groupBy { DateUtils.toDate(it.startDate).year }.mapValues { it.value.size }
-        val endCounts = deposits.groupBy { DateUtils.toDate(it.endDate).year }.mapValues { it.value.size }
+        val endCounts = deposits.filter { !com.pxy.depositbook.util.InterestCalculator.isDemand(it) }
+            .groupBy { DateUtils.toDate(it.endDate).year }.mapValues { it.value.size }
         val cells = (0 until 12).map { offset ->
             val y = start + offset
             val date = LocalDate.of(y, 1, 1)
@@ -182,13 +185,13 @@ class CalendarViewModel(private val repo: DepositRepository) : ViewModel() {
         }
 
         val items = if (selected != null) {
-            deposits.filter { DateUtils.toDate(it.startDate).year == selected.year || DateUtils.toDate(it.endDate).year == selected.year }
+            deposits.filter { DateUtils.toDate(it.startDate).year == selected.year || (!com.pxy.depositbook.util.InterestCalculator.isDemand(it) && DateUtils.toDate(it.endDate).year == selected.year) }
                 .flatMap { d ->
                     val list = mutableListOf<CalendarItem>()
                     val sd = DateUtils.toDate(d.startDate)
                     val ed = DateUtils.toDate(d.endDate)
                     if (sd.year == selected.year) list.add(CalendarItem(d, ItemType.START))
-                    if (ed.year == selected.year && ed != sd) list.add(CalendarItem(d, ItemType.END))
+                    if (!com.pxy.depositbook.util.InterestCalculator.isDemand(d) && ed.year == selected.year && ed != sd) list.add(CalendarItem(d, ItemType.END))
                     list
                 }
                 .sortedBy { item ->

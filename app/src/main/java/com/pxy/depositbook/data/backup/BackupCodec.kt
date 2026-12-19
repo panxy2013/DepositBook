@@ -16,6 +16,22 @@ data class BackupFile(
     val accounts: List<AccountDto> = emptyList(),
     val deposits: List<DepositDto> = emptyList(),
     val logs: List<LogDto> = emptyList(),
+    /** 历史资产快照 / 手工修改的各月本金（旧版备份没有此字段，默认空） */
+    val snapshots: List<SnapshotDto> = emptyList(),
+)
+
+/** 历史快照（按月/按年趋势的本金变化记录） */
+data class SnapshotDto(
+    /** 归属账户名（匹配 accounts[].name） */
+    val profileName: String = "",
+    /** yyyy-MM-dd */
+    val day: String = "",
+    val totalPrincipal: Double = 0.0,
+    val totalInterest: Double = 0.0,
+    val totalValue: Double = 0.0,
+    val activeCount: Int = 0,
+    val recordedAt: Long = 0L,
+    val manual: Boolean = false,
 )
 
 data class AccountDto(

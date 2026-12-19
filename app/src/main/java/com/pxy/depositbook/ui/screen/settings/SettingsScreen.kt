@@ -72,7 +72,9 @@ import com.pxy.depositbook.data.backup.AccountDto
 import com.pxy.depositbook.data.backup.BackupCodec
 import com.pxy.depositbook.data.backup.BackupFile
 import com.pxy.depositbook.data.backup.DepositDto
+import com.pxy.depositbook.data.backup.SnapshotDto
 import com.pxy.depositbook.data.backup.XlsxExporter
+import com.pxy.depositbook.data.entity.AssetSnapshot
 import com.pxy.depositbook.data.entity.Deposit
 import com.pxy.depositbook.data.entity.Profile
 import com.pxy.depositbook.data.prefs.OptionsStore
@@ -175,7 +177,31 @@ fun SettingsScreen(repository: DepositRepository, onOpenHelp: () -> Unit = {}) {
                                 // v1 / 旧数组：全部导入当前账户
                                 backup.deposits.map { toDeposit(it, repository.accounts.currentId.value) }
                             }
-                            ImportBundle(deposits, 0, "JSON")
+                            val snapshots = if (backup.snapshots.isEmpty()) emptyList() else {
+                                val profileByName = repository.accounts.profiles.value.associate { it.name to it.id }
+                                backup.snapshots.filter { it.day.isNotBlank() }.map { s ->
+                                    val pid = if (backup.accounts.isNotEmpty()) {
+                                        profileByName[s.profileName]
+                                            ?: backup.accounts.firstOrNull { it.name == s.profileName }?.let {
+                                                repository.accounts.ensureProfile(it.name.ifBlank {
+                                                    I18n.s("导入账户", "Imported account")
+                                                }, it.sortOrder)
+                                            }
+                                            ?: repository.accounts.currentId.value
+                                    } else repository.accounts.currentId.value
+                                    AssetSnapshot(
+                                        profileId = pid,
+                                        day = s.day,
+                                        totalPrincipal = s.totalPrincipal,
+                                        totalInterest = s.totalInterest,
+                                        totalValue = s.totalValue,
+                                        activeCount = s.activeCount,
+                                        recordedAt = s.recordedAt.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                                        manual = s.manual,
+                                    )
+                                }
+                            }
+                            ImportBundle(deposits, 0, "JSON", snapshots)
                         }
                         else -> {
                             val all = XlsxImporter.parseAll(text)
@@ -210,12 +236,17 @@ fun SettingsScreen(repository: DepositRepository, onOpenHelp: () -> Unit = {}) {
                 })
             } else {
                 result.deposits.forEach { repository.save(it) }
+                result.snapshots.forEach { repository.importSnapshot(it) }
+                val snapPart = if (result.snapshots.isNotEmpty()) {
+                    I18n.s("、${result.snapshots.size} 条本金变化记录", " and ${result.snapshots.size} principal history records")
+                } else ""
+                val skipPart = if (result.skipped > 0) I18n.s("，跳过 ${result.skipped} 条", ", skipped ${result.skipped} rows") else ""
                 repository.addLog(
                     "IMPORT",
                     I18n.s("从 ${result.source} 导入 ${result.deposits.size} 笔存款", "Imported ${result.deposits.size} deposits from ${result.source}") +
-                            if (result.skipped > 0) I18n.s("，跳过 ${result.skipped} 条", ", skipped ${result.skipped} rows") else ""
+                            snapPart + skipPart
                 )
-                showStatus(I18n.s("从 ${result.source} 成功导入 ${result.deposits.size} 笔存款", "Imported ${result.deposits.size} deposits from ${result.source}"))
+                showStatus(I18n.s("从 ${result.source} 成功导入 ${result.deposits.size} 笔存款", "Imported ${result.deposits.size} deposits from ${result.source}") + snapPart)
             }
         }
     }
@@ -814,6 +845,8 @@ private data class ImportBundle(
     val deposits: List<Deposit>,
     val skipped: Int,
     val source: String,
+    /** 历史资产快照（仅 JSON 备份携带） */
+    val snapshots: List<AssetSnapshot> = emptyList(),
 )
 
 private fun timestampName(ext: String): String =
@@ -879,6 +912,18 @@ private suspend fun exportJson(context: Context, repository: DepositRepository):
                     )
                 },
                 deposits = allDeposits.map { toDto(it) },
+                snapshots = repository.getAllSnapshotsOnce().map { s ->
+                    SnapshotDto(
+                        profileName = profiles.firstOrNull { it.id == s.profileId }?.name ?: "",
+                        day = s.day,
+                        totalPrincipal = s.totalPrincipal,
+                        totalInterest = s.totalInterest,
+                        totalValue = s.totalValue,
+                        activeCount = s.activeCount,
+                        recordedAt = s.recordedAt,
+                        manual = s.manual,
+                    )
+                },
             )
             saveToDownloads(
                 context,
@@ -1252,9 +1297,10 @@ private suspend fun shareFile(context: Context, repository: DepositRepository, t
         } else {
             // v2 多账户备份
             val all = repository.getAllDepositsAllAccounts()
+            val profiles = repository.accounts.profiles.value
             val backup = BackupFile(
                 appVersion = BuildConfig.VERSION_NAME,
-                accounts = repository.accounts.profiles.value.map { p ->
+                accounts = profiles.map { p ->
                     AccountDto(
                         name = p.name,
                         sortOrder = p.sortOrder,
@@ -1290,6 +1336,18 @@ private suspend fun shareFile(context: Context, repository: DepositRepository, t
                         isActive = d.isActive,
                         createdAt = d.createdAt,
                         updatedAt = d.updatedAt,
+                    )
+                },
+                snapshots = repository.getAllSnapshotsOnce().map { s ->
+                    SnapshotDto(
+                        profileName = profiles.firstOrNull { it.id == s.profileId }?.name ?: "",
+                        day = s.day,
+                        totalPrincipal = s.totalPrincipal,
+                        totalInterest = s.totalInterest,
+                        totalValue = s.totalValue,
+                        activeCount = s.activeCount,
+                        recordedAt = s.recordedAt,
+                        manual = s.manual,
                     )
                 },
             )

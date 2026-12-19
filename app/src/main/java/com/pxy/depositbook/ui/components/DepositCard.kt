@@ -62,6 +62,7 @@ fun DepositCard(
         else -> AccentLight
     }
     val statusText = when {
+        ui.isDemand -> I18n.s("按天计息 · 永不到期", "Daily interest · No maturity")
         ui.expired -> I18n.s("已到期", "Matured")
         ui.daysLeft == 0L -> I18n.s("今天到期", "Matures today")
         else -> I18n.s("${ui.daysLeft} 天后到期", "${ui.daysLeft} days to maturity")
@@ -125,15 +126,24 @@ fun DepositCard(
 
             Spacer(Modifier.height(10.dp))
 
-            LinearProgressIndicator(
-                progress = { ui.progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp)),
-                color = statusColor,
-                trackColor = statusBg,
-            )
+            if (ui.isDemand) {
+                // 活期无期限：不画进度条，显示按天计息说明
+                Text(
+                    I18n.s("活期按天计息，随时可取，永不到期", "Demand deposit earns daily interest; no maturity date"),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { ui.progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = statusColor,
+                    trackColor = statusBg,
+                )
+            }
 
             Spacer(Modifier.height(10.dp))
 
@@ -156,7 +166,10 @@ fun DepositCard(
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    "${FormatUtils.date(d.startDate)} → ${FormatUtils.date(d.endDate)}",
+                    if (ui.isDemand) I18n.s(
+                        "${FormatUtils.date(d.startDate)} 存入 · 按天计息 · 永不到期",
+                        "Deposited ${FormatUtils.date(d.startDate)} · Daily interest · No maturity",
+                    ) else "${FormatUtils.date(d.startDate)} → ${FormatUtils.date(d.endDate)}",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -31,4 +31,6 @@ data class AssetSnapshot(
     val activeCount: Int,
     /** 最后记录时间戳 */
     val recordedAt: Long,
+    /** 是否用户手工修改过（true 时自动记录不会覆盖该快照） */
+    @ColumnInfo(defaultValue = "0") val manual: Boolean = false,
 )

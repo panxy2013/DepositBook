@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pxy.depositbook.data.repo.DepositRepository
 import com.pxy.depositbook.util.FormatUtils
 import com.pxy.depositbook.util.I18n
+import com.pxy.depositbook.util.InterestCalculator
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -79,7 +80,8 @@ fun BankDepositListScreen(
                 }
             }
             items(filtered, key = { it.id }) { deposit ->
-                val daysLeft = ((deposit.endDate - nowMs) / dayMsVal).toLong()
+                val demand = InterestCalculator.isDemand(deposit)
+                val daysLeft = InterestCalculator.daysLeft(deposit)
                 Card(
                     shape = MaterialTheme.shapes.medium,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -91,7 +93,8 @@ fun BankDepositListScreen(
                             Text(deposit.productName ?: "-", fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                I18n.s("到期 ${FormatUtils.date(deposit.endDate)} · 年化 ${String.format("%.2f%%", deposit.annualRate * 100)}", "Matures ${FormatUtils.date(deposit.endDate)} · rate ${String.format("%.2f%%", deposit.annualRate * 100)}"),
+                                if (demand) I18n.s("按天计息 · 永不到期 · 年化 ${String.format("%.2f%%", deposit.annualRate * 100)}", "Daily interest · No maturity · rate ${String.format("%.2f%%", deposit.annualRate * 100)}")
+                                else I18n.s("到期 ${FormatUtils.date(deposit.endDate)} · 年化 ${String.format("%.2f%%", deposit.annualRate * 100)}", "Matures ${FormatUtils.date(deposit.endDate)} · rate ${String.format("%.2f%%", deposit.annualRate * 100)}"),
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -99,7 +102,9 @@ fun BankDepositListScreen(
                         Column(horizontalAlignment = Alignment.End) {
                             Text(FormatUtils.moneyCompact(deposit.principal), fontWeight = FontWeight.SemiBold)
                             Text(
-                                if (daysLeft >= 0) I18n.s("剩余 ${daysLeft} 天", "${daysLeft} days left") else I18n.s("已到期", "Matured"),
+                                if (demand) I18n.s("按天计息", "Daily interest")
+                                else if (daysLeft >= 0) I18n.s("剩余 ${daysLeft} 天", "${daysLeft} days left")
+                                else I18n.s("已到期", "Matured"),
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

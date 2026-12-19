@@ -139,6 +139,7 @@ fun DepositDetailScreen(
                             Text(d.accountName, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
                         when {
+                            current.isDemand -> Pill(I18n.s("按天计息 · 永不到期", "Daily · No maturity"), Accent, AccentLight)
                             current.expired -> Pill(I18n.s("已到期", "Matured"), Color(0xFF6B7B8A), Color(0xFFE8EBEF))
                             current.urgent -> Pill(I18n.s("${current.daysLeft}天后到期", "Due in ${current.daysLeft} days"), Danger, DangerLight)
                             current.expiringSoon -> Pill(I18n.s("${current.daysLeft}天后到期", "Due in ${current.daysLeft} days"), Warning, WarningLight)
@@ -159,19 +160,25 @@ fun DepositDetailScreen(
                         Text(I18n.s("年化 ${FormatUtils.rate(d.annualRate)}", "Rate ${FormatUtils.rate(d.annualRate)}"), color = Color(0xFF9DB0BF), fontSize = 13.sp)
                     }
                     Spacer(Modifier.height(14.dp))
-                    LinearProgressIndicator(
-                        progress = { current.progress },
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                        color = Color(0xFF6FCF97),
-                        trackColor = Color(0x33FFFFFF),
-                    )
-                    Spacer(Modifier.height(6.dp))
+                    if (!current.isDemand) {
+                        LinearProgressIndicator(
+                            progress = { current.progress },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                            color = Color(0xFF6FCF97),
+                            trackColor = Color(0x33FFFFFF),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(I18n.s("已存 ${current.daysPassed} 天", "${current.daysPassed} days held"), color = Color(0xFFB9C8D5), fontSize = 11.sp)
-                        Text(I18n.s("共 ${current.daysPassed + maxOf(current.daysLeft, 0)} 天", "${current.daysPassed + maxOf(current.daysLeft, 0)} days total"), color = Color(0xFFB9C8D5), fontSize = 11.sp)
+                        Text(
+                            if (current.isDemand) I18n.s("按天计息 · 永不到期", "Daily interest · No maturity")
+                            else I18n.s("共 ${current.daysPassed + maxOf(current.daysLeft, 0)} 天", "${current.daysPassed + maxOf(current.daysLeft, 0)} days total"),
+                            color = Color(0xFFB9C8D5), fontSize = 11.sp,
+                        )
                     }
                 }
             }
@@ -181,7 +188,11 @@ fun DepositDetailScreen(
                 DetailRow(I18n.s("日利息", "Daily interest"), "+" + FormatUtils.moneyPlain(current.dailyInterest), Accent)
                 DetailRow(I18n.s("累计已获利息", "Interest earned"), "+" + FormatUtils.moneyPlain(current.interestEarned), Accent)
                 DetailRow(I18n.s("当前本金+利息", "Current P+I"), FormatUtils.money(current.valueNow))
-                DetailRow(I18n.s("到期预估本息", "Est. P+I at maturity"), FormatUtils.money(current.valueAtMaturity), Accent)
+                DetailRow(
+                    if (current.isDemand) I18n.s("当前本息（按天计息）", "Current P+I (daily interest)")
+                    else I18n.s("到期预估本息", "Est. P+I at maturity"),
+                    FormatUtils.money(current.valueAtMaturity), Accent,
+                )
             }
 
             // 基本信息
@@ -189,8 +200,13 @@ fun DepositDetailScreen(
                 d.productName?.let { DetailRow(I18n.s("产品名称", "Product"), it) }
                 DetailRow(I18n.s("年化利率", "Annual rate"), FormatUtils.rate(d.annualRate))
                 DetailRow(I18n.s("存入日期", "Deposit date"), FormatUtils.date(d.startDate))
-                DetailRow(I18n.s("到期日期", "Maturity date"), FormatUtils.date(d.endDate))
-                d.termDays?.let { DetailRow(I18n.s("期限", "Term"), I18n.s("$it 天", "$it days")) }
+                if (current.isDemand) {
+                    DetailRow(I18n.s("到期日期", "Maturity date"), I18n.s("永不（按天计息）", "Never (daily interest)"))
+                    DetailRow(I18n.s("计息方式", "Interest"), I18n.s("按天计息", "Daily"))
+                } else {
+                    DetailRow(I18n.s("到期日期", "Maturity date"), FormatUtils.date(d.endDate))
+                    d.termDays?.let { DetailRow(I18n.s("期限", "Term"), I18n.s("$it 天", "$it days")) }
+                }
                 DetailRow(I18n.s("状态", "Status"), if (d.isActive) I18n.s("计息中", "Earning interest") else I18n.s("已结清", "Settled"))
                 d.note?.takeIf { it.isNotBlank() }?.let { DetailRow(I18n.s("备注", "Note"), it) }
             }
@@ -199,11 +215,13 @@ fun DepositDetailScreen(
             SectionCard(I18n.s("时间线", "Timeline")) {
                 TimelineRow(I18n.s("存入", "Deposited"), FormatUtils.date(d.startDate), false)
                 TimelineRow(I18n.s("今天", "Today"), FormatUtils.date(System.currentTimeMillis()), true)
-                TimelineRow(
-                    if (current.expired) I18n.s("已到期", "Matured") else I18n.s("到期", "Maturity"),
-                    FormatUtils.date(d.endDate),
-                    !current.expired,
-                )
+                if (!current.isDemand) {
+                    TimelineRow(
+                        if (current.expired) I18n.s("已到期", "Matured") else I18n.s("到期", "Maturity"),
+                        FormatUtils.date(d.endDate),
+                        !current.expired,
+                    )
+                }
             }
 
             if (d.isActive) {

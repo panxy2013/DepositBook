@@ -15,6 +15,8 @@ data class ProductDef(
     val termDays: Long?,
     /** true = 选择该产品后存期可修改；false = 锁定 */
     val allowModify: Boolean,
+    /** true = 活期类产品：按天计息、永不到期（不计存期） */
+    val perpetual: Boolean = false,
 )
 
 class OptionsStore(context: Context) {
@@ -69,6 +71,27 @@ class OptionsStore(context: Context) {
                     defs.add(ProductDef("活期", 3650L, true))
                     prefs.edit().putString(KEY_PRODUCT_DEFS, gson.toJson(defs)).apply()
                 }
+            }
+        }
+
+        if (from < 5) {
+            // 活期改为按天计息、永不到期：修正老用户缓存的「活期」定义（10 年 → 永不到期）
+            val raw = prefs.getString(KEY_PRODUCT_DEFS, null)
+            if (raw != null) {
+                val defs = runCatching { gson.fromJson(raw, Array<ProductDef>::class.java).toList().toMutableList() }
+                    .getOrDefault(DEFAULT_PRODUCT_DEFS.toMutableList())
+                var changed = false
+                for (i in defs.indices) {
+                    if (defs[i].name.contains("活期") && !(defs[i].perpetual && defs[i].termDays == null && !defs[i].allowModify)) {
+                        defs[i] = defs[i].copy(termDays = null, allowModify = false, perpetual = true)
+                        changed = true
+                    }
+                }
+                if (defs.none { it.name.contains("活期") }) {
+                    defs.add(ProductDef("活期", null, false, true))
+                    changed = true
+                }
+                if (changed) prefs.edit().putString(KEY_PRODUCT_DEFS, gson.toJson(defs)).apply()
             }
         }
 
@@ -252,7 +275,7 @@ class OptionsStore(context: Context) {
         private const val KEY_PRODUCT_DEFS = "product_defs"
 
         /** 默认值变更时递增，触发一次本地迁移 */
-        private const val CURRENT_VERSION = 4
+        private const val CURRENT_VERSION = 5
 
         private val gson = Gson()
 
@@ -262,14 +285,14 @@ class OptionsStore(context: Context) {
         /**
          * 系统预置存期产品：
          * - 1/2/3/5 年期整存整取（365/730/1095/1825 天），选择后存期固定不可改
-         * - 活期：默认 10 年（3650 天），存期可修改
+         * - 活期：按天计息、永不到期（perpetual=true，无默认存期，不可改存期）
          */
         val DEFAULT_PRODUCT_DEFS = listOf(
             ProductDef("1年期整存整取", 365L, false),
             ProductDef("2年期整存整取", 365L * 2, false),
             ProductDef("3年期整存整取", 365L * 3, false),
             ProductDef("5年期整存整取", 365L * 5, false),
-            ProductDef("活期", 3650L, true),
+            ProductDef("活期", null, false, true),
         )
     }
 }

@@ -26,6 +26,14 @@ interface AssetSnapshotDao {
     @Query("SELECT * FROM asset_snapshot ORDER BY day ASC")
     suspend fun getAllOnce(): List<AssetSnapshot>
 
+    /** 指定账户某天已有快照 */
+    @Query("SELECT * FROM asset_snapshot WHERE profileId = :profileId AND day = :day LIMIT 1")
+    suspend fun getByDay(profileId: Long, day: String): AssetSnapshot?
+
+    /** 指定账户某月（yyyy-MM）最后一天的快照 */
+    @Query("SELECT * FROM asset_snapshot WHERE profileId = :profileId AND day LIKE :ym || '%' ORDER BY day DESC LIMIT 1")
+    suspend fun getLatestInMonth(profileId: Long, ym: String): AssetSnapshot?
+
     @Query("DELETE FROM asset_snapshot")
     suspend fun clearAll()
 

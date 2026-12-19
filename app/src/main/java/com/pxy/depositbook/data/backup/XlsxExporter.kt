@@ -108,9 +108,10 @@ object XlsxExporter {
         var totalValue = 0.0
 
         deposits.sortedBy { it.endDate }.forEach { d ->
-            val daysTotal = DateUtils.daysBetween(d.startDate, d.endDate)
+            val demand = InterestCalculator.isDemand(d)
+            val daysTotal = if (demand) 0L else DateUtils.daysBetween(d.startDate, d.endDate)
             val passed = InterestCalculator.daysPassed(d, today)
-            val left = InterestCalculator.daysLeft(d, today)
+            val left = if (demand) 0L else InterestCalculator.daysLeft(d, today)
             val daily = InterestCalculator.dailyInterest(d.principal, d.annualRate)
             val earned = InterestCalculator.interestEarned(d, today)
             val valueNow = InterestCalculator.valueNow(d, today)
@@ -129,7 +130,7 @@ object XlsxExporter {
             sb.append(cellNum("G$row", passed.toDouble(), 0))
             sb.append(cellNum("H$row", left.toDouble(), 0))
             sb.append(cellNum("I$row", valueNow, 2))
-            sb.append(cellDate("J$row", d.endDate))
+            if (demand) sb.append(cellStr("J$row", I18n.s("永不到期", "No maturity"))) else sb.append(cellDate("J$row", d.endDate))
             sb.append(cellDate("K$row", d.startDate))
             sb.append(cellNum("L$row", earned, 2))
             sb.append("</row>")

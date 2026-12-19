@@ -8,6 +8,9 @@ import com.pxy.depositbook.data.dao.OperationLogDao
 import com.pxy.depositbook.data.entity.AssetSnapshot
 import com.pxy.depositbook.data.model.StatsCalculator
 import com.pxy.depositbook.util.DateUtils
+import com.pxy.depositbook.util.InterestCalculator
+import java.time.LocalDate
+import java.time.YearMonth
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -112,10 +115,13 @@ class DepositRepository(
      * 历史快照不随后续删除/结清存单变化，只有「清空所有数据」才删除。
      */
     suspend fun recordTodaySnapshot() {
+        val today = DateUtils.today().toString()
+        // 用户手工改过今天的本金 → 自动记录不覆盖
+        if (snapshotDao.getByDay(pid(), today)?.manual == true) return
         val summary = StatsCalculator.summarize(getAllOnce())
         val snapshot = AssetSnapshot(
             id = 0L,
-            day = DateUtils.today().toString(),
+            day = today,
             profileId = pid(),
             totalPrincipal = summary.totalPrincipal,
             totalInterest = summary.totalInterestEarned,
@@ -179,6 +185,65 @@ class DepositRepository(
 
     /** 一次性读取全部快照（导出用） */
     suspend fun getAllSnapshotsOnce(): List<AssetSnapshot> = snapshotDao.getAllOnce()
+
+    /** 导入一条历史快照（按 day+账户 唯一，重复导入覆盖同一天） */
+    suspend fun importSnapshot(snapshot: AssetSnapshot) {
+        snapshotDao.upsert(snapshot)
+    }
+
+    /**
+     * 手工修改指定月份（yyyy-MM）的本金金额：
+     * 写入该月最后一天（当月则今天）的快照并标记 manual=true。
+     * 利息/在存笔数沿用该月已有快照，没有则按存单推算。
+     */
+    suspend fun setMonthPrincipal(ym: String, principal: Double): Boolean {
+        val parts = ym.split("-")
+        val year = parts.getOrNull(0)?.toIntOrNull() ?: return false
+        val month = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..12 } ?: return false
+        val today = DateUtils.today()
+        val isCurrent = year == today.year && month == today.monthValue
+        val anchor = if (isCurrent) today else LocalDate.of(year, month, YearMonth.of(year, month).lengthOfMonth())
+        val existing = snapshotDao.getLatestInMonth(pid(), ym)
+
+        // 该锚点按存单推算的利息与在存笔数（无快照时使用）
+        var derivedInterest = 0.0
+        var derivedCount = 0
+        getAllOnce().filter { it.isActive }.forEach { d ->
+            val start = DateUtils.toDate(d.startDate)
+            if (start.isAfter(anchor)) return@forEach
+            val demand = InterestCalculator.isDemand(d)
+            if (!demand && DateUtils.toDate(d.endDate).isBefore(anchor)) return@forEach
+            derivedCount++
+            val passed = java.time.temporal.ChronoUnit.DAYS.between(start, anchor).coerceAtLeast(0)
+            val effective = if (demand) passed else {
+                val totalDays = java.time.temporal.ChronoUnit.DAYS.between(start, DateUtils.toDate(d.endDate)).coerceAtLeast(0)
+                passed.coerceAtMost(totalDays)
+            }
+            derivedInterest += InterestCalculator.dailyInterest(d.principal, d.annualRate) * effective
+        }
+        val interest = existing?.totalInterest ?: derivedInterest
+        val count = existing?.activeCount ?: derivedCount
+        val snap = AssetSnapshot(
+            id = existing?.takeIf { it.day == anchor.toString() }?.id ?: 0L,
+            profileId = pid(),
+            day = anchor.toString(),
+            totalPrincipal = principal,
+            totalInterest = interest,
+            totalValue = principal + interest,
+            activeCount = count,
+            recordedAt = System.currentTimeMillis(),
+            manual = true,
+        )
+        snapshotDao.upsert(snap)
+        addLog(
+            "UPDATE",
+            I18n.s(
+                "手工修改 ${year}年${month}月 本金为 ${FormatUtils.moneyPlain(principal)}",
+                "Manually set $year-$month principal to ${FormatUtils.moneyPlain(principal)}",
+            ),
+        )
+        return true
+    }
 
     /**
      * 清空所有数据：所有账户的存款、日志、历史资产快照全部删除。

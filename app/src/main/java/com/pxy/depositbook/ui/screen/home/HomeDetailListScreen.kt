@@ -71,12 +71,13 @@ fun HomeDetailListScreen(
             }.sortedByDescending { it.second }
         }
         HomeDetailType.EXPIRING_SOON -> {
-            deposits.filter { it.isActive }.map { d ->
-                val left = ((d.endDate - nowMs) / dayMs).toLong()
+            // 活期按天计息、永不到期，不参与到期提醒/到期明细
+            deposits.filter { it.isActive && !InterestCalculator.isDemand(it) }.map { d ->
+                val left = InterestCalculator.daysLeft(d, today)
                 val sub = if (left >= 0)
                     I18n.s("剩余 $left 天 · 到期 ${FormatUtils.date(d.endDate)}", "$left days left · matures ${FormatUtils.date(d.endDate)}")
                 else
-                    I18n.s("已到期 ${-left} 天 · 到期日期 ${FormatUtils.date(d.endDate)}", "Matured $left days ago · ${FormatUtils.date(d.endDate)}")
+                    I18n.s("已到期 ${-left} 天 · 到期日期 ${FormatUtils.date(d.endDate)}", "Matured ${-left} days ago · ${FormatUtils.date(d.endDate)}")
                 Triple(d, left.toDouble(), sub)
             }
                 // 快到期 + 已到期都列出，按到期日期先后排序
@@ -86,7 +87,10 @@ fun HomeDetailListScreen(
         HomeDetailType.MATURITY_TOTAL -> {
             deposits.filter { it.isActive }.map { d ->
                 val value = InterestCalculator.valueAtMaturity(d)
-                Triple(d, value, I18n.s("到期预估本息 ${FormatUtils.money(value)}", "Est. P+I ${FormatUtils.money(value)}"))
+                val sub = if (InterestCalculator.isDemand(d))
+                    I18n.s("当前本息（按天计息）${FormatUtils.money(value)}", "Current P+I (daily) ${FormatUtils.money(value)}")
+                else I18n.s("到期预估本息 ${FormatUtils.money(value)}", "Est. P+I ${FormatUtils.money(value)}")
+                Triple(d, value, sub)
             }.sortedByDescending { it.second }
         }
     }

@@ -159,6 +159,8 @@ fun DepositEditScreen(
     var accountName by remember(origin) { mutableStateOf(origin?.accountName ?: "") }
     // 新增时产品默认留空，由用户搜索选择；编辑时保留原产品
     var productName by remember(origin) { mutableStateOf(origin?.productName ?: "") }
+    // 活期产品：按天计息、永不到期，不需要存期
+    val isDemandProduct = InterestCalculator.isDemandName(productName)
     var principal by remember(origin) {
         // 编辑时预填完整金额（含小数），避免重存时丢失小数部分
         mutableStateOf(
@@ -253,7 +255,7 @@ fun DepositEditScreen(
     // 软步骤链：①-④ 硬步骤 → ⑤ 存入日期（默认今天可跳过）→ ⑥ 存期（默认 1 年可跳过）
     val dateIsCurrent = nextStepNum == null && !dateModified
     val termIsCurrent = nextStepNum == null && dateModified && !termModified &&
-            productName.isNotBlank() && !termLocked
+            productName.isNotBlank() && !termLocked && !isDemandProduct
 
     val doSave: () -> Unit = {
         val errors = mutableListOf<String>()
@@ -264,10 +266,13 @@ fun DepositEditScreen(
         }
         val r = parseRateInput(rate)
         if (r == null || r < 0.0) errors.add(I18n.s("年化利率无效，当前：$rate", "Invalid annual rate, current: $rate"))
-        val tc = termCountInput.trim().toLongOrNull()
-        if (tc == null || tc <= 0L) errors.add(I18n.s("存期数值必须大于 0，当前：$termCountInput", "Term length must be > 0, current: $termCountInput"))
-        val realDaysCalc = if (endDate.isBefore(startDate)) 0L else ChronoUnit.DAYS.between(startDate, endDate)
-        if (realDaysCalc <= 0) errors.add(I18n.s("到期日期必须晚于存入日期（存入：$startDate，到期：$endDate）", "Maturity must be after start (start: $startDate, maturity: $endDate)"))
+        // 活期：按天计息、永不到期，不校验存期
+        val realDaysCalc = if (isDemandProduct) 0L else if (endDate.isBefore(startDate)) 0L else ChronoUnit.DAYS.between(startDate, endDate)
+        if (!isDemandProduct) {
+            val tc = termCountInput.trim().toLongOrNull()
+            if (tc == null || tc <= 0L) errors.add(I18n.s("存期数值必须大于 0，当前：$termCountInput", "Term length must be > 0, current: $termCountInput"))
+            if (realDaysCalc <= 0) errors.add(I18n.s("到期日期必须晚于存入日期（存入：$startDate，到期：$endDate）", "Maturity must be after start (start: $startDate, maturity: $endDate)"))
+        }
 
         if (errors.isNotEmpty()) {
             errorMsg = errors.joinToString("\n")
@@ -282,8 +287,8 @@ fun DepositEditScreen(
                 principal = principalVal,
                 annualRate = (r!! / 100.0),
                 startDate = DateUtils.toMillis(startDate),
-                endDate = DateUtils.toMillis(finalEnd),
-                termDays = finalDays.toInt(),
+                endDate = if (isDemandProduct) 0L else DateUtils.toMillis(finalEnd),
+                termDays = if (isDemandProduct) null else finalDays.toInt(),
                 note = note.trim().ifBlank { null },
                 isActive = origin?.isActive ?: true,
                 createdAt = origin?.createdAt ?: now,
@@ -446,11 +451,9 @@ fun DepositEditScreen(
                         onSelect = { sel ->
                             productName = sel
                             val def = productDefs.firstOrNull { it.name == sel }
-                            if (def != null && def.name.contains("活期") && def.termDays == null) {
-                                // 用户自建的「活期」没填默认存期 → 按活期惯例默认 10 年（可修改）
-                                termUnit = "Y"
-                                termCountInput = "10"
-                                termLocked = false
+                            if (def?.perpetual == true || InterestCalculator.isDemandName(sel)) {
+                                // 活期：按天计息、永不到期，不使用存期
+                                termLocked = true
                             } else if (def?.termDays != null) {
                                 val days = def.termDays!!
                                 when {
@@ -468,7 +471,9 @@ fun DepositEditScreen(
                                     }
                                 }
                             }
-                            termLocked = def?.let { it.termDays != null && !it.allowModify } ?: false
+                            if (!InterestCalculator.isDemandName(sel)) {
+                                termLocked = def?.let { it.termDays != null && !it.allowModify } ?: false
+                            }
                             principalFocus.requestFocus()
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -535,12 +540,15 @@ fun DepositEditScreen(
                         fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(FormatUtils.date(endDate), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (isDemandProduct) I18n.s("永不（按天计息）", "Never (daily interest)") else FormatUtils.date(endDate),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
             }
 
-            // ⑥ 存期：未选产品或产品固定存期时不显示任何栏位；可修改存期的产品显示（默认1年，可跳过）
-            if (productName.isNotBlank() && !termLocked) {
+            // ⑥ 存期：未选产品、活期或产品固定存期时不显示任何栏位；可修改存期的产品显示（默认1年，可跳过）
+            if (productName.isNotBlank() && !termLocked && !isDemandProduct) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         StepBadge(
                             num = 6,

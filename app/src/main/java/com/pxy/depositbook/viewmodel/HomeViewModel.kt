@@ -32,8 +32,10 @@ class HomeViewModel(private val repo: DepositRepository) : ViewModel() {
                 loading = false,
                 summary = StatsCalculator.summarize(list),
                 deposits = ui.sortedWith(
-                    compareBy<DepositUi> { it.expired }
+                    // 总览：已到期存款置顶（越早到期越靠前），之后按剩余天数升序
+                    compareBy<DepositUi> { !it.expired }
                         .thenBy { it.daysLeft }
+                        .thenBy { it.deposit.id }
                 ),
                 expiringSoon = ui.filter { it.deposit.isActive && it.daysLeft in 0 until RemindConfig.days }
                     .sortedBy { it.daysLeft },
@@ -62,6 +64,8 @@ class StatsViewModel(private val repo: DepositRepository) : ViewModel() {
         val yearTrend: List<com.pxy.depositbook.data.model.TrendPoint> = emptyList(),
         /** 历史资产快照（按日期升序），删除存单不影响历史值 */
         val history: List<com.pxy.depositbook.data.entity.AssetSnapshot> = emptyList(),
+        /** 可选月份指标（按年月升序），用于两个时间段对比 */
+        val periods: List<com.pxy.depositbook.data.model.PeriodPoint> = emptyList(),
     )
 
     init {
@@ -76,9 +80,10 @@ class StatsViewModel(private val repo: DepositRepository) : ViewModel() {
         StatsUiState(
             summary = StatsCalculator.summarize(list),
             groups = StatsCalculator.groupByAccount(list),
-            monthTrend = StatsCalculator.monthlyTrendEx(list, history, maxMonths = 12),
-            yearTrend = StatsCalculator.yearlyTrendEx(list, history, maxYears = 12),
+            monthTrend = StatsCalculator.monthlyTrendEx(list, history),
+            yearTrend = StatsCalculator.yearlyTrendEx(list, history),
             history = history,
+            periods = StatsCalculator.periods(list, history),
         )
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StatsUiState())
