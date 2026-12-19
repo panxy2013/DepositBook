@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -552,15 +553,24 @@ fun StatsScreen(
                                         fontWeight = FontWeight.Medium,
                                         color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
                                     )
-                                    Text(
-                                        when {
-                                            !enabled -> "—"
-                                            isRecorded -> I18n.s("已记录", "Recorded")
-                                            else -> I18n.s("新增", "New")
-                                        },
-                                        fontSize = 9.sp,
-                                        color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                                    )
+                                    when {
+                                        !enabled -> Text(
+                                            "—",
+                                            fontSize = 9.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                                        )
+                                        isRecorded -> Icon(
+                                            Icons.Outlined.CheckCircle,
+                                            contentDescription = I18n.s("已记录", "Recorded"),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        else -> Text(
+                                            I18n.s("新增", "New"),
+                                            fontSize = 9.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }
